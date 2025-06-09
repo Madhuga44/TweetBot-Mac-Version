@@ -241,26 +241,26 @@ class GoogleSheetsVolumeBot:
                 print("📊 Cached data is old (>2 hours), attempting refresh...")
                 self.refresh_data_from_sheets()
             
-            # Return more coins for better variety - increase from top 20 to top 30
+            # Return more coins for better variety - get all coins from cache with decent volume
             high_volume_coins = [
                 coin for coin in self.cached_data 
-                if coin['volume_24h'] > 500000  # Lowered threshold from $1M to $500K for more options
+                if coin['volume_24h'] > 100000  # Lowered threshold from $500K to $100K for even more options
             ]
             
-            print(f"📊 Found {len(high_volume_coins)} coins with significant volume (>$500K)")
-            return high_volume_coins[:30]  # Return top 30 for more selection variety
+            print(f"📊 Found {len(high_volume_coins)} coins with significant volume (>$100K)")
+            return high_volume_coins[:50]  # Return all available coins for maximum selection variety
             
         except Exception as e:
             print(f"❌ Error getting high volume coins: {e}")
             return []
     
-    def was_recently_tweeted(self, coin_symbol: str, hours: int = 4) -> bool:
-        """Check if coin was tweeted in the last N hours (increased from 30 minutes to 4 hours)"""
+    def was_recently_tweeted(self, coin_symbol: str, days: int = 1) -> bool:
+        """Check if coin was tweeted in the last N days (24-hour cooldown)"""
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
             
-            cutoff_time = datetime.now() - timedelta(hours=hours)
+            cutoff_time = datetime.now() - timedelta(days=days)
             cutoff_time_str = cutoff_time.isoformat()
             cursor.execute(
                 "SELECT COUNT(*) FROM tweeted_coins WHERE coin_symbol = ? AND tweet_time > ?",
@@ -276,19 +276,19 @@ class GoogleSheetsVolumeBot:
             return False
     
     def get_next_coin_to_tweet(self, high_volume_coins):
-        """Smart selection of next coin to tweet to ensure variety"""
+        """Smart selection of next coin to tweet to ensure variety with 24-hour cooldown"""
         try:
-            # First, try to find coins that haven't been tweeted recently (4 hours)
+            # First, try to find coins that haven't been tweeted recently (24 hours)
             untweeted_coins = []
             for coin in high_volume_coins:
-                if not self.was_recently_tweeted(coin['symbol'], hours=4):
+                if not self.was_recently_tweeted(coin['symbol'], days=1):
                     untweeted_coins.append(coin)
             
             if untweeted_coins:
-                print(f"📊 Found {len(untweeted_coins)} coins not tweeted in last 4 hours")
+                print(f"📊 Found {len(untweeted_coins)} coins not tweeted in last 24 hours")
                 return untweeted_coins[0]  # Return highest volume untweeted coin
             
-            # If all coins tweeted in last 4 hours, find the one tweeted longest ago
+            # If all coins tweeted in last 24 hours, find the one tweeted longest ago
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
             
@@ -309,6 +309,7 @@ class GoogleSheetsVolumeBot:
                         coin_last_tweet[coin['symbol']] = datetime.min
                 else:
                     # Never been tweeted
+                    print(f"📊 Found coin never tweeted: {coin['symbol']}")
                     return coin
             
             conn.close()
@@ -320,7 +321,8 @@ class GoogleSheetsVolumeBot:
                     if coin['symbol'] == oldest_tweet_symbol:
                         oldest_tweet_time = coin_last_tweet[oldest_tweet_symbol]
                         time_since = datetime.now() - oldest_tweet_time
-                        print(f"📊 Selected {oldest_tweet_symbol} (last tweeted {time_since.total_seconds()/3600:.1f} hours ago)")
+                        hours_since = time_since.total_seconds() / 3600
+                        print(f"📊 Selected {oldest_tweet_symbol} (last tweeted {hours_since:.1f} hours ago)")
                         return coin
             
             # Fallback to highest volume coin
@@ -363,7 +365,11 @@ class GoogleSheetsVolumeBot:
             
             "⚡ VOLUME POWERHOUSE! ${symbol}\n\n🎯 {name}\n💎 ${total_volume:,.0f} daily volume\n🔥 +{volume_change:.1f}% increase\n\n📊 Major activity zone!\n\n#Volume #{symbol}",
             
-            "🌊 VOLUME TSUNAMI! ${symbol}\n\n💫 {name}\n📊 24h: ${total_volume:,.0f}\n📈 Spike: +{volume_change:.1f}%\n\n🚨 High activity alert!\n\n#{symbol} #CryptoAlert"
+            "🌊 VOLUME TSUNAMI! ${symbol}\n\n💫 {name}\n📊 24h: ${total_volume:,.0f}\n📈 Spike: +{volume_change:.1f}%\n\n🚨 High activity alert!\n\n#{symbol} #CryptoAlert",
+            
+            "💎 VOLUME SPOTLIGHT! ${symbol}\n\n✨ {name}\n📊 Trading Volume: ${total_volume:,.0f}\n🔥 24h Change: +{volume_change:.1f}%\n\n🎯 Market attention!\n\n#{symbol} #CryptoSpotlight",
+            
+            "🚀 VOLUME BREAKOUT! ${symbol}\n\n🌟 {name}\n💰 Daily Vol: ${total_volume:,.0f}\n📈 Surge: +{volume_change:.1f}%\n\n⚡ High momentum!\n\n#{symbol} #VolumeBreakout"
         ]
         
         template = random.choice(templates)
@@ -391,7 +397,7 @@ class GoogleSheetsVolumeBot:
                 print("📊 No high volume coins found")
                 return
             
-            # Smart selection of next coin to avoid repetition
+            # Smart selection of next coin to avoid repetition (24-hour cooldown)
             coin_to_tweet = self.get_next_coin_to_tweet(high_volume_coins)
             
             if not coin_to_tweet:
@@ -459,7 +465,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/status - Show bot status\n"
         "/history - Show recent tweet history\n\n"
         "🐦 Auto-tweets every 30 minutes about volume surges!\n"
-        "📊 Data sourced from Google Sheets"
+        "📊 Data sourced from Google Sheets\n"
+        "⏰ 24-hour cooldown per coin to ensure variety"
     )
 
 async def refresh_data(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -490,17 +497,26 @@ async def volume_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if high_volume_coins:
             message = "💰 Top Volume Coins (by Total Volume):\n\n"
-            for i, coin in enumerate(high_volume_coins[:10]):  # Limit to top 10
-                coin_message = f"{i+1}. {coin['name']} (${coin['symbol']})\n   💎 24h Vol: ${coin['volume_24h']:,.0f}\n   📊 Vol Change: +{coin['volume_change']:.1f}%\n\n"
+            for i, coin in enumerate(high_volume_coins[:15]):  # Show top 15 for more variety
+                # Check if coin was tweeted recently
+                recently_tweeted = volume_bot.was_recently_tweeted(coin['symbol'], days=1)
+                status_emoji = "🔒" if recently_tweeted else "🟢"
+                
+                coin_message = f"{status_emoji} {i+1}. {coin['name']} (${coin['symbol']})\n   💎 24h Vol: ${coin['volume_24h']:,.0f}\n   📊 Vol Change: +{coin['volume_change']:.1f}%\n\n"
                 if len(message) + len(coin_message) > 4000:
                     await update.message.reply_text(message)
                     message = ""
                 message += coin_message
+            
             if message:
                 await update.message.reply_text(message)
                 
             last_update = volume_bot.last_refresh.strftime('%H:%M:%S') if volume_bot.last_refresh else 'Never'
-            await update.message.reply_text(f"📊 Total: {len(high_volume_coins)} coins\n⏰ Last update: {last_update}")
+            await update.message.reply_text(
+                f"📊 Total: {len(high_volume_coins)} coins\n"
+                f"⏰ Last update: {last_update}\n"
+                f"🟢 Available to tweet | 🔒 24h cooldown"
+            )
         else:
             await update.message.reply_text("📊 No high volume coins found. Try /refresh to update data.")
     except Exception as e:
@@ -547,20 +563,26 @@ async def tweet_history(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         conn = sqlite3.connect(volume_bot.db_path)
         cursor = conn.cursor()
-        cursor.execute("SELECT coin_symbol, coin_name, tweet_time, total_volume FROM tweeted_coins ORDER BY tweet_time DESC LIMIT 15")
+        cursor.execute("SELECT coin_symbol, coin_name, tweet_time, total_volume FROM tweeted_coins ORDER BY tweet_time DESC LIMIT 20")
         recent_tweets = cursor.fetchall()
         conn.close()
         
         if recent_tweets:
-            message = "📜 Recent Tweet History (Last 15):\n\n"
+            message = "📜 Recent Tweet History (Last 20):\n\n"
             for symbol, name, tweet_time, volume in recent_tweets:
                 try:
                     dt = datetime.fromisoformat(tweet_time)
                     time_str = dt.strftime('%m/%d %H:%M')
+                    hours_ago = (datetime.now() - dt).total_seconds() / 3600
+                    
+                    # Show if coin is still in cooldown
+                    cooldown_emoji = "🔒" if hours_ago < 24 else "🟢"
+                    
                 except ValueError:
                     time_str = tweet_time
+                    cooldown_emoji = "❓"
                 
-                message += f"• {symbol} - {time_str}\n  {name[:30]}{'...' if len(name) > 30 else ''}\n  Vol: ${volume:,.0f}\n\n"
+                message += f"{cooldown_emoji} {symbol} - {time_str}\n  {name[:25]}{'...' if len(name) > 25 else ''}\n  Vol: ${volume:,.0f}\n\n"
                 
                 if len(message) > 3500:
                     await update.message.reply_text(message)
@@ -568,6 +590,8 @@ async def tweet_history(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
             if message:
                 await update.message.reply_text(message)
+                
+            await update.message.reply_text("🟢 Ready to tweet | 🔒 24h cooldown | ❓ Unknown")
         else:
             await update.message.reply_text("📜 No tweet history found")
             
@@ -588,21 +612,24 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         status_msg += f"🐦 Twitter API: {'✅ Connected' if volume_bot.twitter_api else '❌ Not connected'}\n"
         status_msg += f"📊 Google Sheets: {'✅ Connected' if volume_bot.gc else '❌ Not connected'}\n"
         status_msg += f"💾 Cached coins: {len(volume_bot.cached_data)}\n"
+        status_msg += f"⏰ Cooldown period: 24 hours\n"
         
         if volume_bot.last_refresh:
-            status_msg += f"⏰ Last refresh: {volume_bot.last_refresh.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+            status_msg += f"🔄 Last refresh: {volume_bot.last_refresh.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
         else:
-            status_msg += "⏰ Last refresh: Never\n\n"
+            status_msg += "🔄 Last refresh: Never\n\n"
         
         if recent_tweets:
             status_msg += "🕒 Recent tweets:\n"
             for symbol, tweet_time, volume in recent_tweets:
                 try:
                     dt = datetime.fromisoformat(tweet_time)
-                    status_msg += f"• {symbol} (+{volume:.1f}%) - {dt.strftime('%m/%d %H:%M')}\n"
+                    hours_ago = (datetime.now() - dt).total_seconds() / 3600
+                    cooldown_status = "🔒" if hours_ago < 24 else "🟢"
+                    status_msg += f"{cooldown_status} {symbol} (+{volume:.1f}%) - {dt.strftime('%m/%d %H:%M')}\n"
                 except ValueError:
                     # Handle old timestamp format if any exist
-                    status_msg += f"• {symbol} (+{volume:.1f}%) - {tweet_time}\n"
+                    status_msg += f"❓ {symbol} (+{volume:.1f}%) - {tweet_time}\n"
         else:
             status_msg += "🕒 No tweets yet\n"
             
@@ -613,6 +640,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def run_scheduler():
     """Run the scheduler in a separate thread"""
     print("⏰ Starting 30-minute tweet scheduler...")
+    print("🔒 24-hour cooldown period per coin for maximum variety")
     
     # Schedule tweets every 30 minutes
     schedule.every(30).minutes.do(volume_bot.post_volume_tweet)
@@ -632,6 +660,7 @@ def run_scheduler():
 def main():
     print("=" * 60)
     print("🤖 GOOGLE SHEETS CRYPTO VOLUME ALERT BOT")
+    print("📅 24-HOUR ANTI-REPETITION SYSTEM")
     print("=" * 60)
     
     # Start the scheduler in a separate thread
@@ -651,6 +680,7 @@ def main():
     print("🤖 Telegram bot starting...")
     print("🐦 Twitter scheduler running (every 30 minutes)...")
     print("📊 Google Sheets integration active...")
+    print("⏰ 24-hour cooldown ensures maximum coin variety...")
     print("💡 Available commands: /start, /refresh, /volumecheck, /tweet, /test, /status, /history")
     print("=" * 60)
     
